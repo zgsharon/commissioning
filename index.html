@@ -183,7 +183,7 @@
 <script>
 (function () {
 'use strict';
-const APP_VERSION = '1.9 (2026-10-13)';
+const APP_VERSION = '1.10 (2026-11-03)';
 
 // ---------- field and point type definitions ----------
 // sign: 'neg' fields show a minus toggle that starts on minus (typed value is the magnitude); 'pm' starts on minus but is often positive.
@@ -1015,7 +1015,7 @@ async function buildPackage(withPhotos, all) {
 }
 async function share(file) {
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: file.name }); return 'shared'; } catch (e) { if (e && e.name === 'AbortError') return 'cancel'; }
+    try { await navigator.share({ files: [file] }); // files only: a title or text makes iOS Save to Files save a text.txt instead of the zip return 'shared'; } catch (e) { if (e && e.name === 'AbortError') return 'cancel'; }
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); return 'download';
@@ -1106,5 +1106,4 @@ window.__icgc = { get job() { return job; }, get st() { return st; }, checks, re
 })();
 </script>
 
-<script>/* ICG offline loading, core v1 */(function(){try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(function(){});var top=true;try{top=window.self===window.top}catch(e){top=false}if('serviceWorker' in navigator&&location.protocol==='https:'&&top)window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){})});}catch(e){}})();</script>
 </body></html>
