@@ -183,7 +183,7 @@
 <script>
 (function () {
 'use strict';
-const APP_VERSION = '1.10 (2026-11-03)';
+const APP_VERSION = '1.11 (2026-12-04)';
 
 // ---------- field and point type definitions ----------
 // sign: 'neg' fields show a minus toggle that starts on minus (typed value is the magnitude); 'pm' starts on minus but is often positive.
@@ -196,6 +196,7 @@ const F = {
   c_iac:  { l: 'Coupon AC current', u: 'µA' },
   c_dc:   { l: 'Coupon DC potential', u: 'V', sign: 'neg' },
   c_disc: { l: 'Coupon disconnected DC', u: 'V', sign: 'neg' },
+  c_off:  { l: 'Coupon DC instant OFF', u: 'V', sign: 'neg' },
   c_idc:  { l: 'Coupon DC current', u: 'µA', sign: 'pm' },
   ref:    { l: 'Stationary-to-portable ref cell', u: 'V', sign: 'pm' },
   rect_v: { l: 'Rectifier output', u: 'V' },
@@ -209,6 +210,8 @@ const F = {
   f_dc_off:{ l: 'Foreign line DC OFF', u: 'V', sign: 'neg', opt: 'off' },
   f_ac:   { l: 'Foreign line AC', u: 'VAC' },
   f_owner:{ l: 'Foreign line owner', u: '', text: true },
+  fi_on:  { l: 'Pipe DC, foreign CP on', u: 'V', sign: 'neg' },
+  fi_off: { l: 'Pipe DC, foreign CP interrupted (off)', u: 'V', sign: 'neg' },
   bond_i: { l: 'Bond current', u: 'mA', sign: 'pm' },
   bond_r: { l: 'Bond resistor', u: 'Ω' },
   cs_dc:  { l: 'Casing DC ON', u: 'V', sign: 'neg' },
@@ -224,7 +227,7 @@ const TYPES = {
   ssd: { name: 'SSD and grounding', phase: ['dc_on', 'dc_off', 'ac'], mitOnly: ['ssd_a'], legs: 'Copper grounding',
     photos: ['Front', 'Left side', 'Right side', 'Inside', 'Connected'],
     checks: ['Switch wired correctly (not to the black hat)', 'SSD box clean, no dirt or water', 'Test leads intact, no cut strands', 'Exposed connections taped', 'Lid and labels in place'] },
-  cts: { name: 'Coupon test station', phase: ['dc_on', 'dc_off', 'ac', 'c_ac', 'c_iac', 'c_dc', 'c_disc', 'c_idc'], once: ['ref'],
+  cts: { name: 'Coupon test station', phase: ['dc_on', 'dc_off', 'ac', 'c_ac', 'c_iac', 'c_dc', 'c_off', 'c_disc', 'c_idc'], once: ['ref'],
     photos: ['Front', 'Inside head', 'Overview'],
     checks: ['Head attached and secured', 'Coupon switch present', 'Leads labeled and intact', 'Gravel or base in good condition'] },
   ts: { name: 'Test station', phase: ['dc_on', 'dc_off', 'ac'], once: ['ref'],
@@ -236,7 +239,7 @@ const TYPES = {
     photos: ['Overview', 'Meters', 'Nameplate'], checks: ['Meters working', 'Cabinet secure and grounded'] },
   iso: { name: 'Insulating joint / isolation check', phase: [], once: ['iso_a', 'iso_b', 'iso_aac', 'iso_bac'], result: { key: 'iso_res', label: 'Result', opts: [['isolated', 'Isolated', 'good'], ['shorted', 'Shorted', 'warn'], ['unclear', 'Unclear', '']] },
     photos: ['Overview', 'Joint'], checks: [] },
-  foreign: { name: 'Foreign line crossing', phase: ['dc_on', 'dc_off', 'ac', 'f_dc_on', 'f_dc_off', 'f_ac'], once: ['f_owner', 'bond_i'],
+  foreign: { name: 'Foreign line crossing', phase: ['dc_on', 'dc_off', 'ac', 'f_dc_on', 'f_dc_off', 'f_ac'], once: ['f_owner', 'bond_i', 'fi_on', 'fi_off'],
     result: { key: 'bond', label: 'Bond between the lines', opts: [['bonded', 'Bonded', ''], ['none', 'Not bonded', ''], ['unk', 'Not sure', '']] },
     photos: ['Front', 'Inside head', 'Overview'], checks: ['Leads labeled by structure', 'Head attached and secured'] },
   casing: { name: 'Casing', phase: ['dc_on', 'dc_off', 'ac', 'cs_dc', 'cs_ac'], once: [], result: { key: 'iso_res', label: 'Result', opts: [['isolated', 'Isolated', 'good'], ['shorted', 'Shorted', 'warn'], ['unclear', 'Unclear', '']] },
@@ -575,6 +578,7 @@ function pointHtml(id) {
   if ((T.once && T.once.length) || T.result) {
     h += '<div class="card"><h2>' + (T.phase.length ? 'Other readings' : 'Readings') + '</h2>' + (T.once && T.once.length ? '<div class="grid">' + T.once.map(f => numField('x.' + f, f, p.x[f], p.sg['x.' + f])).join('') + '</div>' : '');
     if (T.result) h += '<div style="margin-top:10px"><span class="lbl">' + esc(T.result.label) + '</span><div class="seg">' + T.result.opts.map(o => '<button data-act="setx" data-k="' + T.result.key + '" data-v="' + o[0] + '" data-tone="' + o[2] + '" aria-pressed="' + (p.x[T.result.key] === o[0]) + '">' + o[1] + '</button>').join('') + '</div></div>';
+    if (def.type === 'foreign') { const on = num(p.x.fi_on), off = num(p.x.fi_off); if (on != null && off != null) h += '<div class="hint">Shift with the foreign CP: <b class="mono">' + (on - off >= 0 ? '+' : '') + (on - off).toFixed(3) + ' V</b> (' + (on > off ? 'pipe more positive with the foreign CP on' : on < off ? 'pipe more negative with the foreign CP on' : 'no change') + ')</div>'; else h += '<div class="hint">Pipe DC with the foreign CP on and off: read both while the foreign operator interrupts their rectifier.</div>'; }
     if (def.type === 'rect') { const v = num(p.x.rect_v), a = num(p.x.rect_a); if (v != null && a) h += '<div class="hint">Circuit resistance: <b class="mono">' + (v / a).toFixed(3) + ' ohms</b></div>'; }
     if (!T.phase.length) h += extraRows(p, 'x');
     h += '</div>';
@@ -973,7 +977,7 @@ function readingsCsv() {
     'Mit DC ON (V)', 'Mit DC OFF (V)', 'Mit AC (V)', 'SSD AC Current (A)', 'Mit Coupon AC (V)', 'Mit Coupon AC Current (uA)', 'Mit Coupon AC Density (A/m2)', 'Mit Coupon DC (V)', 'Mit Coupon Disconnected DC (V)', 'Mit Coupon DC Current (uA)',
     'Stationary-to-Portable Ref (V)'];
   for (let i = 1; i <= maxLegs; i++) cols.push('Lead ' + i + ' Label', 'Lead ' + i + ' Length (ft)', 'Lead ' + i + ' Potential (V)', 'Lead ' + i + ' Resistance 1 (ohm)', 'Lead ' + i + ' Resistance 2 (ohm)');
-  cols.push('Rectifier V', 'Rectifier A', 'Tap', 'Iso Side A DC', 'Iso Side B DC', 'Iso Side A AC', 'Iso Side B AC', 'Iso Result', 'Logger AM', 'MasterLink AL', 'ER1', 'ER1 Dir', 'ER2', 'ER2 Dir', 'MetriCorr Status Light', 'MetriCorr Powered Up', 'MetriCorr Notes', 'Other Readings', 'Checklist No', 'Checks', 'Inspection Remarks', 'Photos', 'Unmit By', 'Mit By', 'Drawing Type', 'Label in Field', 'Matches Drawings', 'Differences', 'SSD As Found', 'SSD Left', 'Test Leads', 'Type Readings');
+  cols.push('Rectifier V', 'Rectifier A', 'Tap', 'Iso Side A DC', 'Iso Side B DC', 'Iso Side A AC', 'Iso Side B AC', 'Iso Result', 'Logger AM', 'MasterLink AL', 'ER1', 'ER1 Dir', 'ER2', 'ER2 Dir', 'MetriCorr Status Light', 'MetriCorr Powered Up', 'MetriCorr Notes', 'Other Readings', 'Checklist No', 'Checks', 'Inspection Remarks', 'Photos', 'Unmit By', 'Mit By', 'Drawing Type', 'Label in Field', 'Matches Drawings', 'Differences', 'SSD As Found', 'SSD Left', 'Test Leads', 'Type Readings', 'Unmit Coupon DC OFF (V)', 'Mit Coupon DC OFF (V)');
   const rows = [cols];
   pts.forEach((d, n) => {
     const p = ps(d.id), T = TYPES[d.type] || { checks: [] }, off = distFt(d.lat, d.lon, p.gps && p.gps.lat, p.gps && p.gps.lon);
@@ -987,12 +991,12 @@ function readingsCsv() {
       (T.checks || []).filter((c, i) => p.chk[i] === 'n').join('; '), checks(d).filter(w => w.lvl !== 'info').map(w => w.msg).join(' '), p.rem, p.photos || 0, p.by.u ? p.by.u.tech + ' ' + p.by.u.t : '', p.by.m ? p.by.m.tech + ' ' + p.by.m.t : '',
       d.drawingType && d.drawingType !== d.type ? ((TYPES[d.drawingType] || {}).name || d.drawingType) : '', d.tag || '', p.match || '', p.diff || '', p.ssdFound || '', p.ssdLeft || '',
       (p.leads || []).map(l => [l.color, l.size, l.to ? 'to ' + l.to : '', l.cond && l.cond !== 'ok' ? '(' + l.cond + ')' : ''].filter(Boolean).join(' ')).join('; '),
-      typeReadings(p));
+      typeReadings(p), p.u.c_off, p.m.c_off);
     rows.push(r);
   });
   return '﻿' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
 }
-const TYPE_KEYS = ['f_dc_on', 'f_dc_off', 'f_ac', 'cs_dc', 'cs_ac', 'f_owner', 'bond_i', 'bond_r', 'an_oc', 'an_i', 'an_disc', 'bond'];
+const TYPE_KEYS = ['f_dc_on', 'f_dc_off', 'f_ac', 'cs_dc', 'cs_ac', 'f_owner', 'bond_i', 'bond_r', 'fi_on', 'fi_off', 'an_oc', 'an_i', 'an_disc', 'bond'];
 function typeReadings(p) {
   const out = [];
   ['u', 'm', 'x'].forEach(k => TYPE_KEYS.forEach(f => { const v = p[k] && p[k][f]; if (v != null && v !== '') out.push((k === 'u' ? 'Unmit ' : k === 'm' ? 'Mit ' : '') + (F[f] ? F[f].l : 'Bond') + ' ' + v + (F[f] && F[f].u ? ' ' + F[f].u : '')); }));
