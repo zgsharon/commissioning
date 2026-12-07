@@ -183,7 +183,7 @@
 <script>
 (function () {
 'use strict';
-const APP_VERSION = '1.12 (2026-12-07)';
+const APP_VERSION = '1.13 (2026-12-07)';
 
 // ---------- field and point type definitions ----------
 // sign: 'neg' fields show a minus toggle that starts on minus (typed value is the magnitude); 'pm' starts on minus but is often positive.
@@ -353,7 +353,8 @@ function touch(id, phaseKey) {
 function phaseDone(def, p, k) {
   const T = TYPES[def.type]; if (!T) return false;
   if (!T.phase.length) return T.once.some(f => p.x[f] !== undefined && p.x[f] !== '') || !!(T.result && p.x[T.result.key]);
-  return p[k] && p[k].ac !== undefined && p[k].ac !== '';
+  const need = def.type === 'cts2' ? ['ac', 'dc_on', 'gc_on', 'rc_on', 'gc_ac', 'rc_ac', 'gc_iac', 'rc_iac'] : (def.type === 'ssd' && k === 'm') ? ['ac', 'ssd_a'] : ['ac'];
+  return !!p[k] && need.every(f => p[k][f] !== undefined && p[k][f] !== '');
 }
 function pointDone(def) {
   const p = ps(def.id); if (p.status !== 'tested') return true;
@@ -381,7 +382,7 @@ function checks(def) {
   }
   (p.legs || []).forEach((l, i) => {
     const nm = l.label || ('Leg ' + (i + 1)), pot = num(l.pot), r1 = num(l.r1), r2 = num(l.r2), len = num(l.len);
-    if (pot != null && def.type === 'ssd' && (pot < -0.35 || pot > 0.05)) out.push({ lvl: 'warn', msg: nm + ' copper potential ' + pot + ' V is outside the usual range for buried copper (about -0.35 to 0).' });
+    if (pot != null && def.type === 'ssd' && !/retired|FL21/i.test(l.label || '') && (pot < -0.35 || pot > 0.05)) out.push({ lvl: 'warn', msg: nm + ' copper potential ' + pot + ' V is outside the usual range for buried copper (about -0.35 to 0).' });
     if (r1 != null && r2 != null && Math.max(r1, r2) > 0 && Math.abs(r1 - r2) / Math.max(r1, r2) > 0.15) out.push({ lvl: 'warn', msg: nm + ' resistance readings ' + r1 + ' and ' + r2 + ' ohms disagree. Recheck the connections.' });
     const r = r1 != null ? r1 : r2;
     if (def.type === 'ssd' && r != null && r > 10) out.push({ lvl: 'warn', msg: nm + ' resistance ' + r + ' ohms is high' + (len ? ' for ' + len + ' ft of cable' : '') + '. Recheck the connections before leaving.' });
@@ -394,6 +395,11 @@ function checks(def) {
   if (def.type === 'casing') ['u', 'm'].forEach(k => { const pd = num(p[k].dc_on), cd = num(p[k].cs_dc); if (pd != null && cd != null && Math.abs(pd - cd) < 0.1) out.push({ lvl: 'warn', msg: (k === 'u' ? 'Unmitigated' : 'Mitigated') + ': pipe and casing are within 0.1 V. The casing may be shorted.' }); });
   if (def.type === 'foreign' || def.type === 'bond') ['u', 'm'].forEach(k => { const fa = num(p[k].f_ac); if (fa != null && fa >= 15) out.push({ lvl: 'bad', msg: 'Foreign line AC is ' + fa + ' VAC, at or over 15 VAC.' }); });
   if (def.type === 'anode' && num(p.x.an_i) === 0) out.push({ lvl: 'warn', msg: 'Anode current is zero. Check the anode lead and shunt.' });
+  const o2 = job.options || {};
+  if (p.status === 'tested' && p.t) {
+    if (o2.baseline && T.phase && T.phase.length && (p.x.base_dc == null || p.x.base_dc === '')) out.push({ lvl: 'info', msg: 'Baseline not recorded yet.' });
+    if (o2.recordLeads && !(p.leads && p.leads.length)) out.push({ lvl: 'info', msg: 'Test leads not recorded yet.' });
+  }
   if (p.match === 'no') out.push({ lvl: 'info', msg: 'Differs from the drawings' + (p.diff ? ': ' + p.diff : '. Say what is different in Field changes.') });
   if (def.type === 'ssd') {
     if (p.ssdFound === 'miswired') out.push({ lvl: 'warn', msg: 'SSD found miswired. Say what was wrong and whether it was fixed.' });
@@ -455,7 +461,7 @@ function phaseBar(back) {
   const ph = st.phase;
   return '<div class="phasebar"><div class="pbrow">' + (back ? '<button class="btn pback" data-act="job" aria-label="Back to all test points">← Test Points</button>' : '') + '<div class="seg" role="group" aria-label="Survey">' +
     ['unmit', 'mit'].map(k => '<button data-act="phase" data-ph="' + k + '" aria-pressed="' + (ph === k) + '">' + PH[k] + '</button>').join('') + '</div></div>' +
-    '<div class="hint">' + (ph === 'unmit' ? 'New SSD switches open. Record before mitigation is connected.' : 'New SSD switches closed. Mitigation connected.') + '</div></div>';
+    '<div class="hint">' + (ph === 'unmit' ? 'Unmitigated: SSD switches open, mitigation disconnected.' : 'Mitigated: SSD switches closed, mitigation connected.') + '</div></div>';
 }
 
 function jobHtml() {
@@ -501,10 +507,11 @@ function ptRow(d) {
   if (dist != null) vals.push(fmtFt(dist) + ' away');
   return '<button class="pt" data-act="pt" data-id="' + esc(d.id) + '"><div><div class="id">' + esc(d.id) + (d.added ? ' <span class="pill off">added</span>' : '') + (d.tag ? ' <span class="sub">(' + esc(d.tag) + ')</span>' : '') + '</div><div class="ty">' + esc(T.name) + (d.mit ? ', ' + esc(d.mit) : '') + (d.sheet ? ', sheet ' + esc(d.sheet) : '') + '</div></div><div class="right">' + pills + '</div>' + (vals.length ? '<div class="vals">' + vals.join('<span>·</span>') + '</div>' : '') + '</button>';
 }
+function typeKeys() { return Object.keys(TYPES).filter(k => !(k === 'cts' && (job.options || {}).sheetLayout === 'cp')); }
 function addPointHtml() {
   return '<div class="leg" style="margin-top:10px"><div class="stack">' +
     '<div class="row2"><div class="f"><label class="lbl" for="apId">Point ID</label><input type="text" id="apId" placeholder="e.g. SSD 19B" autocomplete="off"></div>' +
-    '<div class="f"><label class="lbl" for="apType">Type</label><select id="apType">' + Object.keys(TYPES).map(k => '<option value="' + k + '">' + TYPES[k].name + '</option>').join('') + '</select></div></div>' +
+    '<div class="f"><label class="lbl" for="apType">Type</label><select id="apType">' + typeKeys().map(k => '<option value="' + k + '"' + (k === 'other' ? ' selected' : '') + '>' + TYPES[k].name + '</option>').join('') + '</select></div></div>' +
     '<div class="row2"><div class="f"><label class="lbl" for="apMit">Mitigation ID</label><input type="text" id="apMit" placeholder="optional" autocomplete="off"></div>' +
     '<div class="f"><label class="lbl" for="apNote">Note</label><input type="text" id="apNote" placeholder="optional" autocomplete="off"></div></div>' +
     '<div class="btns"><button class="btn primary" data-act="addpt">Add test point</button><button class="btn" data-act="addpt-cancel">Cancel</button></div></div></div>';
@@ -627,11 +634,11 @@ function ssdStateHtml(p) {
 }
 function leadsHtml(p) {
   const L = p.leads || [];
-  if (!L.length) return '<div><button class="btn small" data-act="leadadd">Record test leads</button><div class="hint">Only when the leads are wrong, extra or missing.</div></div>';
+  if (!L.length) return '<div><button class="btn small" data-act="leadadd">Record test leads</button><div class="hint">' + ((job.options || {}).recordLeads ? 'Add one row per lead in the test station.' : 'Only when the leads are wrong, extra or missing.') + '</div></div>';
   let h = '<div><span class="lbl">Test leads</span><div class="legs">';
   L.forEach((l, i) => {
     h += '<div class="leg"><div class="row2"><div class="f"><label class="lbl" for="ldc' + i + '">Color or tag</label><input type="text" id="ldc' + i + '" data-bind="leads.' + i + '.color" value="' + esc(l.color) + '" placeholder="e.g. White" autocomplete="off"></div>' +
-      '<div class="f"><label class="lbl" for="lds' + i + '">Size</label><input type="text" id="lds' + i + '" data-bind="leads.' + i + '.size" value="' + esc(l.size) + '" placeholder="e.g. #12" autocomplete="off"></div></div>' +
+      '<div class="f"><label class="lbl" for="lds' + i + '">Size and type</label><input type="text" id="lds' + i + '" data-bind="leads.' + i + '.size" value="' + esc(l.size) + '" placeholder="e.g. #10 THHN" autocomplete="off"></div></div>' +
       '<div class="f" style="margin-top:8px"><label class="lbl" for="ldt' + i + '">Goes to</label><select id="ldt' + i + '" data-bind="leads.' + i + '.to"><option value="">Pick one</option>' + LEAD_TO.map(o => '<option' + (l.to === o ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></div>' +
       '<div class="btns" style="margin-top:8px;justify-content:space-between;align-items:center"><div class="seg small">' + LEAD_COND.map(c => '<button data-act="leadcond" data-i="' + i + '" data-v="' + c[0] + '" data-tone="' + c[2] + '" aria-pressed="' + (l.cond === c[0]) + '">' + c[1] + '</button>').join('') + '</div><button class="btn small ghost" data-act="leaddel" data-i="' + i + '">Remove</button></div></div>';
   });
@@ -643,7 +650,7 @@ function fieldChangesHtml(def, p) {
   let h = '<div class="card"><details data-det="fc"' + (isOpen('fc', used) ? ' open' : '') + '><summary>Different from the drawings?' + (used ? ' (recorded)' : '') + '</summary><div class="stack"><div><span class="lbl">Matches the drawings?</span><div class="seg"><button data-act="setp" data-k="match" data-v="yes" data-tone="good" aria-pressed="' + (p.match === 'yes') + '">Yes</button><button data-act="setp" data-k="match" data-v="no" data-tone="warn" aria-pressed="' + (p.match === 'no') + '">No, differs</button></div></div>';
   if (p.match === 'no') h += '<div class="f"><label class="lbl" for="diff">What is different</label><textarea id="diff" data-bind="diff" placeholder="e.g. SSD is 40 ft east of the drawing location, two copper leads not one">' + esc(p.diff) + '</textarea></div>';
   h += '<details data-det="fcd"' + (isOpen('fcd', o.type || o.mit || o.tag || o.note) ? ' open' : '') + '><summary>Correct the point details</summary><div class="stack">' +
-    '<div class="row2"><div class="f"><label class="lbl" for="ovType">Type' + (def.drawingType && def.drawingType !== def.type ? ' (drawings: ' + esc(TYPES[def.drawingType] ? TYPES[def.drawingType].name : def.drawingType) + ')' : '') + '</label><select id="ovType" data-ovtype="1">' + Object.keys(TYPES).map(k => '<option value="' + k + '"' + (def.type === k ? ' selected' : '') + '>' + TYPES[k].name + '</option>').join('') + '</select></div>' +
+    '<div class="row2"><div class="f"><label class="lbl" for="ovType">Type' + (def.drawingType && def.drawingType !== def.type ? ' (drawings: ' + esc(TYPES[def.drawingType] ? TYPES[def.drawingType].name : def.drawingType) + ')' : '') + '</label><select id="ovType" data-ovtype="1">' + typeKeys().map(k => '<option value="' + k + '"' + (def.type === k ? ' selected' : '') + '>' + TYPES[k].name + '</option>').join('') + '</select></div>' +
     '<div class="f"><label class="lbl" for="ovTag">Label on the station</label><input type="text" id="ovTag" data-bind="ov.tag" value="' + esc(o.tag) + '" placeholder="if not ' + esc(def.id) + '" autocomplete="off"></div></div>' +
     '<div class="row2"><div class="f"><label class="lbl" for="ovMit">Mitigation ID</label><input type="text" id="ovMit" data-bind="ov.mit" value="' + esc(o.mit) + '" placeholder="' + esc(def.mit || '') + '" autocomplete="off"></div>' +
     '<div class="f"><label class="lbl" for="ovNote">Note</label><input type="text" id="ovNote" data-bind="ov.note" value="' + esc(o.note) + '" placeholder="' + esc(def.note || '') + '" autocomplete="off"></div></div>' +
@@ -907,6 +914,7 @@ function cleanScan(raw, path) {
   if (/^\s*m\s*V/i.test(rest) && /V/.test(unit)) n = n / 1000;
   else if (/^\s*m\s*A/i.test(rest) && unit === 'A') n = n / 1000;
   else if (/^\s*A/i.test(rest) && unit === 'mA') n = n * 1000;
+  else if (/^\s*(µ|u|\u03bc)\s*A/i.test(rest) && unit === 'mA') n = n / 1000;
   else if (/^\s*k/i.test(rest) && unit === 'Ω') n = n * 1000;
   const val = String(Number(n.toPrecision(6)));
   // a scan can miss the minus sign: on normally negative fields keep the current sign unless the scan shows +
