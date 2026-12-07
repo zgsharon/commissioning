@@ -183,7 +183,7 @@
 <script>
 (function () {
 'use strict';
-const APP_VERSION = '1.11 (2026-12-04)';
+const APP_VERSION = '1.12 (2026-12-07)';
 
 // ---------- field and point type definitions ----------
 // sign: 'neg' fields show a minus toggle that starts on minus (typed value is the magnitude); 'pm' starts on minus but is often positive.
@@ -218,7 +218,21 @@ const F = {
   cs_ac:  { l: 'Casing AC', u: 'VAC' },
   an_oc:  { l: 'Anode open-circuit', u: 'V', sign: 'neg' },
   an_i:   { l: 'Anode current', u: 'mA' },
-  an_disc:{ l: 'Pipe DC, anode disconnected', u: 'V', sign: 'neg' }
+  an_disc:{ l: 'Pipe DC, anode disconnected', u: 'V', sign: 'neg' },
+  gc_on:  { l: 'GREEN coupon DC ON', u: 'V', sign: 'neg', cp: 'g' },
+  gc_off: { l: 'GREEN coupon DC instant OFF', u: 'V', sign: 'neg', cp: 'g' },
+  gc_ac:  { l: 'GREEN coupon AC potential', u: 'VAC', cp: 'g' },
+  gc_iac: { l: 'GREEN coupon AC current', u: 'mA', cp: 'g' },
+  gc_idc: { l: 'GREEN coupon DC current', u: 'mA', sign: 'pos', cp: 'g' },
+  rc_on:  { l: 'RED coupon DC ON', u: 'V', sign: 'neg', cp: 'r' },
+  rc_off: { l: 'RED coupon DC instant OFF', u: 'V', sign: 'neg', cp: 'r' },
+  rc_ac:  { l: 'RED coupon AC potential', u: 'VAC', cp: 'r' },
+  rc_iac: { l: 'RED coupon AC current', u: 'mA', cp: 'r' },
+  rc_idc: { l: 'RED coupon DC current', u: 'mA', sign: 'pos', cp: 'r' },
+  base_dc:{ l: 'Baseline pipe DC', u: 'V', sign: 'neg' },
+  base_ac:{ l: 'Baseline pipe AC', u: 'VAC' },
+  gc_base:{ l: 'GREEN coupon baseline DC (disconnected)', u: 'V', sign: 'neg', cp: 'g' },
+  rc_base:{ l: 'RED coupon baseline DC (disconnected)', u: 'V', sign: 'neg', cp: 'r' }
 };
 const TYPES = {
   rmu: { name: 'MetriCorr RMU', phase: ['dc_on', 'dc_off', 'ac'], once: ['ref'], metricorr: true,
@@ -230,6 +244,9 @@ const TYPES = {
   cts: { name: 'Coupon test station', phase: ['dc_on', 'dc_off', 'ac', 'c_ac', 'c_iac', 'c_dc', 'c_off', 'c_disc', 'c_idc'], once: ['ref'],
     photos: ['Front', 'Inside head', 'Overview'],
     checks: ['Head attached and secured', 'Coupon switch present', 'Leads labeled and intact', 'Gravel or base in good condition'] },
+  cts2: { name: 'Coupon test station (green and red coupons)', phase: ['dc_on', 'dc_off', 'ac', 'gc_on', 'gc_off', 'gc_ac', 'gc_iac', 'gc_idc', 'rc_on', 'rc_off', 'rc_ac', 'rc_iac', 'rc_idc'], once: ['ref'], base: ['gc_base', 'rc_base'],
+    photos: ['Front', 'Inside head', 'Overview'],
+    checks: ['Head attached and secured', 'Magnetic coupon disconnect switch installed', 'Leads terminated and labeled', 'Gravel or base in good condition'] },
   ts: { name: 'Test station', phase: ['dc_on', 'dc_off', 'ac'], once: ['ref'],
     photos: ['Front', 'Inside head', 'Overview'],
     checks: ['Head attached and secured', 'Leads labeled and intact', 'Gravel or base in good condition'] },
@@ -314,7 +331,7 @@ function openJob(id) {
   const j = store('icgc:job:' + id); if (!j) return false;
   job = j; st = store('icgc:st:' + id) || newState(); store('icgc:active', id); return true;
 }
-const LEAD_TO = ['Pipe', 'Coupon', 'Anode', 'Copper ground', 'Zinc ribbon', 'Ref cell', 'Foreign line', 'Casing', 'SSD', 'Unknown'];
+const LEAD_TO = ['Pipe', 'Coupon', 'GREEN coupon (10 cm²)', 'RED coupon (1 cm²)', 'Anode', 'Copper ground', 'Zinc ribbon', 'Ref cell', 'Foreign line', 'Casing', 'SSD', 'Unknown'];
 const LEAD_COND = [['ok', 'OK', 'good'], ['broken', 'Broken', 'warn'], ['disc', 'Disconnected', 'warn']];
 const SSD_STATE = [['conn', 'Connected', 'good'], ['disc', 'Disconnected', ''], ['miswired', 'Miswired', 'warn']];
 function eff(d) { const o = st.pts[d.id] && st.pts[d.id].ov; if (!o) return d; const e = Object.assign({}, d); ['type', 'mit', 'note', 'tag'].forEach(k => { if (o[k]) e[k] = o[k]; }); e.drawingType = d.type; return e; }
@@ -343,6 +360,7 @@ function pointDone(def) {
   const T = TYPES[def.type]; if (!T.phase.length) return phaseDone(def, p, 'x');
   return phaseDone(def, p, 'u') && phaseDone(def, p, 'm');
 }
+function densityMA(mA, which) { const o = job.options || {}; const a = Number(which === 'g' ? (o.greenAreaCm2 || 10) : (o.redAreaCm2 || 1)); const i = num(mA); return i == null ? null : (i / 1000) / (a / 10000); }
 function density(uA) { const a = Number((job.options && job.options.couponAreaCm2) || 1); const i = num(uA); return i == null ? null : i / (a * 100); }
 function checks(def) {
   const p = ps(def.id), T = TYPES[def.type] || { phase: [], once: [] }, out = [];
@@ -351,6 +369,8 @@ function checks(def) {
     const r = p[k] || {}, nm = k === 'u' ? 'Unmitigated' : 'Mitigated';
     const ac = num(r.ac); if (ac != null && ac >= 15) out.push({ lvl: 'bad', msg: nm + ' AC is ' + ac + ' VAC, at or over the 15 VAC safety limit.' });
     const dc = num(r.dc_on); if (dc != null && dc > -0.5) out.push({ lvl: 'warn', msg: nm + ' DC ON is ' + dc + ' V. That is weak or positive, so check the pipe test lead.' });
+    if (def.type === 'cts2') [['g', 'GREEN'], ['r', 'RED']].forEach(([w, nmC]) => { const j = densityMA(r[w + 'c_iac'], w); if (j != null && j > 100) out.push({ lvl: 'bad', msg: nm + ' ' + nmC + ' coupon AC density ' + j.toFixed(1) + ' A/m². AC corrosion likely (over 100).' }); else if (j != null && j > 20) out.push({ lvl: 'warn', msg: nm + ' ' + nmC + ' coupon AC density ' + j.toFixed(1) + ' A/m². AC corrosion possible (20 to 100).' }); });
+    ['dc_off', 'gc_off', 'rc_off', 'c_off'].forEach(f => { const v = num(r[f]); if (v != null && v > -0.85) out.push({ lvl: 'bad', msg: nm + ' ' + F[f].l + ' is ' + v + ' V, more positive than -0.850 V.' }); });
     if (def.type === 'cts') { const j = density(r.c_iac); if (j != null && j > 100) out.push({ lvl: 'bad', msg: nm + ' coupon AC density ' + j.toFixed(1) + ' A/m². AC corrosion likely (over 100).' }); else if (j != null && j > 20) out.push({ lvl: 'warn', msg: nm + ' coupon AC density ' + j.toFixed(1) + ' A/m². AC corrosion possible (20 to 100).' }); }
   });
   if (def.type === 'ssd') {
@@ -519,7 +539,7 @@ function numField(path, key, val, sgnState) {
 function numInput(id, path, val, sign, sgnState) {
   const v = val == null ? '' : String(val);
   if (!sign) return '<div class="num nosign"><input type="text" inputmode="decimal" id="' + id + '" data-bind="' + path + '" value="' + esc(v) + '" autocomplete="off"></div>';
-  const neg = v ? v.trim().startsWith('-') : (sgnState ? sgnState === '-' : true);
+  const neg = v ? v.trim().startsWith('-') : (sgnState ? sgnState === '-' : sign !== 'pos');
   return '<div class="num"><button type="button" class="sgn' + (neg ? '' : ' pos') + '" data-act="sign" data-path="' + path + '" aria-label="Toggle sign, now ' + (neg ? 'minus' : 'plus') + '">' + (neg ? '−' : '+') + '</button><input type="text" inputmode="decimal" id="' + id + '" data-bind="' + path + '" data-sign="1" value="' + esc(v.replace(/^\s*[-+]/, '')) + '" autocomplete="off"></div>';
 }
 function phaseCard(def, p, k) {
@@ -528,6 +548,7 @@ function phaseCard(def, p, k) {
   if (k === 'mit' && T.mitOnly) fields = fields.concat(T.mitOnly);
   let h = (o.scanTip ? '<div class="hint" style="margin:-4px 0 10px">To scan instead of type: tap a box, tap it again, choose Scan Text (iPhone) or the scan button on the keyboard, point at the meter, then Insert. Check the number before moving on.</div>' : '') +
     '<div class="grid">' + fields.map(f => numField(key + '.' + f, f, p[key][f], p.sg[key + '.' + f])).join('') + '</div>';
+  if (def.type === 'cts2') { const bits = [['g', 'GREEN'], ['r', 'RED']].map(([w, n]) => { const j = densityMA(p[key][w + 'c_iac'], w); return j == null ? '' : n + ' <b class="mono">' + j.toFixed(2) + ' A/m²</b>'; }).filter(Boolean); if (bits.length) h += '<div class="hint">AC current density: ' + bits.join(', ') + '</div>'; }
   if (def.type === 'cts') { const j = density(p[key].c_iac); if (j != null) h += '<div class="hint">AC current density: <b class="mono">' + j.toFixed(2) + ' A/m²</b> (coupon ' + esc(o.couponAreaCm2 || 1) + ' cm²)</div>'; }
   h += extraRows(p, key);
   const by = p.by[key];
@@ -574,6 +595,11 @@ function pointHtml(id) {
       else h += '<div class="card ' + k + '"><details data-det="ph-' + k + '"' + (isOpen('ph-' + k, false) ? ' open' : '') + '><summary>' + PH[k] + ' readings' + (phaseDone(def, p, PK[k]) ? ' (done)' : '') + '</summary>' + phaseCard(def, p, k) + '</details></div>';
     });
   }
+  if ((job.options || {}).baseline && (T.phase.length || T.base)) {
+    const bf = (T.phase.length ? ['base_dc', 'base_ac'] : []).concat(T.base || []);
+    h += '<div class="card"><h2>Baseline</h2><div class="hint" style="margin:-4px 0 10px">Baseline pipe-to-soil, and each coupon disconnected (switch open) for its baseline.</div><div class="grid">' + bf.map(f => numField('x.' + f, f, p.x[f], p.sg['x.' + f])).join('') + '</div></div>';
+  }
+  if ((job.options || {}).recordLeads) h += '<div class="card"><h2>Test leads</h2><div class="hint" style="margin:-4px 0 10px">Record every lead: color or tag, wire size, and what it connects to.</div>' + leadsHtml(p) + '</div>';
   if (T.legs) h += legsHtml(def, p, T.legs);
   if ((T.once && T.once.length) || T.result) {
     h += '<div class="card"><h2>' + (T.phase.length ? 'Other readings' : 'Readings') + '</h2>' + (T.once && T.once.length ? '<div class="grid">' + T.once.map(f => numField('x.' + f, f, p.x[f], p.sg['x.' + f])).join('') + '</div>' : '');
@@ -622,7 +648,7 @@ function fieldChangesHtml(def, p) {
     '<div class="row2"><div class="f"><label class="lbl" for="ovMit">Mitigation ID</label><input type="text" id="ovMit" data-bind="ov.mit" value="' + esc(o.mit) + '" placeholder="' + esc(def.mit || '') + '" autocomplete="off"></div>' +
     '<div class="f"><label class="lbl" for="ovNote">Note</label><input type="text" id="ovNote" data-bind="ov.note" value="' + esc(o.note) + '" placeholder="' + esc(def.note || '') + '" autocomplete="off"></div></div>' +
     '<div class="hint">Changes here are saved with the readings. The drawing values stay in the job file.</div></div></details>' +
-    leadsHtml(p) + '</div></details></div>';
+    ((job.options || {}).recordLeads ? '' : leadsHtml(p)) + '</div></details></div>';
   return h;
 }
 function sheetNum(def) { const m = def && def.sheet ? String(def.sheet).match(/\d+/) : null; return m ? Number(m[0]) : 1; }
@@ -978,6 +1004,9 @@ function readingsCsv() {
     'Stationary-to-Portable Ref (V)'];
   for (let i = 1; i <= maxLegs; i++) cols.push('Lead ' + i + ' Label', 'Lead ' + i + ' Length (ft)', 'Lead ' + i + ' Potential (V)', 'Lead ' + i + ' Resistance 1 (ohm)', 'Lead ' + i + ' Resistance 2 (ohm)');
   cols.push('Rectifier V', 'Rectifier A', 'Tap', 'Iso Side A DC', 'Iso Side B DC', 'Iso Side A AC', 'Iso Side B AC', 'Iso Result', 'Logger AM', 'MasterLink AL', 'ER1', 'ER1 Dir', 'ER2', 'ER2 Dir', 'MetriCorr Status Light', 'MetriCorr Powered Up', 'MetriCorr Notes', 'Other Readings', 'Checklist No', 'Checks', 'Inspection Remarks', 'Photos', 'Unmit By', 'Mit By', 'Drawing Type', 'Label in Field', 'Matches Drawings', 'Differences', 'SSD As Found', 'SSD Left', 'Test Leads', 'Type Readings', 'Unmit Coupon DC OFF (V)', 'Mit Coupon DC OFF (V)');
+  const NEWK = ['gc_on', 'gc_off', 'gc_ac', 'gc_iac', 'gc_idc', 'rc_on', 'rc_off', 'rc_ac', 'rc_iac', 'rc_idc'];
+  ['u', 'm'].forEach(k => NEWK.forEach(f => cols.push((k === 'u' ? 'Unmit ' : 'Mit ') + F[f].l + ' (' + F[f].u + ')')));
+  ['base_dc', 'base_ac', 'gc_base', 'rc_base'].forEach(f => cols.push(F[f].l + ' (' + F[f].u + ')'));
   const rows = [cols];
   pts.forEach((d, n) => {
     const p = ps(d.id), T = TYPES[d.type] || { checks: [] }, off = distFt(d.lat, d.lon, p.gps && p.gps.lat, p.gps && p.gps.lon);
@@ -992,6 +1021,8 @@ function readingsCsv() {
       d.drawingType && d.drawingType !== d.type ? ((TYPES[d.drawingType] || {}).name || d.drawingType) : '', d.tag || '', p.match || '', p.diff || '', p.ssdFound || '', p.ssdLeft || '',
       (p.leads || []).map(l => [l.color, l.size, l.to ? 'to ' + l.to : '', l.cond && l.cond !== 'ok' ? '(' + l.cond + ')' : ''].filter(Boolean).join(' ')).join('; '),
       typeReadings(p), p.u.c_off, p.m.c_off);
+    ['u', 'm'].forEach(k => ['gc_on', 'gc_off', 'gc_ac', 'gc_iac', 'gc_idc', 'rc_on', 'rc_off', 'rc_ac', 'rc_iac', 'rc_idc'].forEach(f => r.push(p[k][f])));
+    ['base_dc', 'base_ac', 'gc_base', 'rc_base'].forEach(f => r.push(p.x[f]));
     rows.push(r);
   });
   return '﻿' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
