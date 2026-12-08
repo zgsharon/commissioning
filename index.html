@@ -183,7 +183,7 @@
 <script>
 (function () {
 'use strict';
-const APP_VERSION = '1.13 (2026-12-07)';
+const APP_VERSION = '1.14 (2026-12-08)';
 
 // ---------- field and point type definitions ----------
 // sign: 'neg' fields show a minus toggle that starts on minus (typed value is the magnitude); 'pm' starts on minus but is often positive.
@@ -397,7 +397,7 @@ function checks(def) {
   if (def.type === 'anode' && num(p.x.an_i) === 0) out.push({ lvl: 'warn', msg: 'Anode current is zero. Check the anode lead and shunt.' });
   const o2 = job.options || {};
   if (p.status === 'tested' && p.t) {
-    if (o2.baseline && T.phase && T.phase.length && (p.x.base_dc == null || p.x.base_dc === '')) out.push({ lvl: 'info', msg: 'Baseline not recorded yet.' });
+    const bf2 = baseFields(T); if (bf2.length && bf2.every(f => p.x[f] == null || p.x[f] === '')) out.push({ lvl: 'info', msg: 'Baseline not recorded yet.' });
     if (o2.recordLeads && !(p.leads && p.leads.length)) out.push({ lvl: 'info', msg: 'Test leads not recorded yet.' });
   }
   if (p.match === 'no') out.push({ lvl: 'info', msg: 'Differs from the drawings' + (p.diff ? ': ' + p.diff : '. Say what is different in Field changes.') });
@@ -507,6 +507,7 @@ function ptRow(d) {
   if (dist != null) vals.push(fmtFt(dist) + ' away');
   return '<button class="pt" data-act="pt" data-id="' + esc(d.id) + '"><div><div class="id">' + esc(d.id) + (d.added ? ' <span class="pill off">added</span>' : '') + (d.tag ? ' <span class="sub">(' + esc(d.tag) + ')</span>' : '') + '</div><div class="ty">' + esc(T.name) + (d.mit ? ', ' + esc(d.mit) : '') + (d.sheet ? ', sheet ' + esc(d.sheet) : '') + '</div></div><div class="right">' + pills + '</div>' + (vals.length ? '<div class="vals">' + vals.join('<span>·</span>') + '</div>' : '') + '</button>';
 }
+function baseFields(T) { const o = job.options || {}; if (!o.baseline) return []; return ((T.phase && T.phase.length && o.baselinePipe !== false) ? ['base_dc', 'base_ac'] : []).concat(T.base || []); }
 function typeKeys() { return Object.keys(TYPES).filter(k => !(k === 'cts' && (job.options || {}).sheetLayout === 'cp')); }
 function addPointHtml() {
   return '<div class="leg" style="margin-top:10px"><div class="stack">' +
@@ -602,10 +603,8 @@ function pointHtml(id) {
       else h += '<div class="card ' + k + '"><details data-det="ph-' + k + '"' + (isOpen('ph-' + k, false) ? ' open' : '') + '><summary>' + PH[k] + ' readings' + (phaseDone(def, p, PK[k]) ? ' (done)' : '') + '</summary>' + phaseCard(def, p, k) + '</details></div>';
     });
   }
-  if ((job.options || {}).baseline && (T.phase.length || T.base)) {
-    const bf = (T.phase.length ? ['base_dc', 'base_ac'] : []).concat(T.base || []);
-    h += '<div class="card"><h2>Baseline</h2><div class="hint" style="margin:-4px 0 10px">Baseline pipe-to-soil, and each coupon disconnected (switch open) for its baseline.</div><div class="grid">' + bf.map(f => numField('x.' + f, f, p.x[f], p.sg['x.' + f])).join('') + '</div></div>';
-  }
+  const bf = baseFields(T);
+  if (bf.length) h += '<div class="card"><h2>Baseline</h2><div class="hint" style="margin:-4px 0 10px">' + (bf.indexOf('base_dc') >= 0 ? 'Baseline pipe-to-soil, and each coupon disconnected (switch open) for its baseline.' : 'Coupon baseline: the coupon must have been disconnected long enough to depolarize. If you found it disconnected, read this before connecting it.') + '</div><div class="grid">' + bf.map(f => numField('x.' + f, f, p.x[f], p.sg['x.' + f])).join('') + '</div></div>';
   if ((job.options || {}).recordLeads) h += '<div class="card"><h2>Test leads</h2><div class="hint" style="margin:-4px 0 10px">Record every lead: color or tag, wire size, and what it connects to.</div>' + leadsHtml(p) + '</div>';
   if (T.legs) h += legsHtml(def, p, T.legs);
   if ((T.once && T.once.length) || T.result) {
