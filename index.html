@@ -183,7 +183,7 @@
 <script>
 (function () {
 'use strict';
-const APP_VERSION = '1.14 (2026-12-08)';
+const APP_VERSION = '1.15 (2026-12-08)';
 
 // ---------- field and point type definitions ----------
 // sign: 'neg' fields show a minus toggle that starts on minus (typed value is the magnitude); 'pm' starts on minus but is often positive.
@@ -331,8 +331,8 @@ function openJob(id) {
   const j = store('icgc:job:' + id); if (!j) return false;
   job = j; st = store('icgc:st:' + id) || newState(); store('icgc:active', id); return true;
 }
-const LEAD_TO = ['Pipe', 'Coupon', 'GREEN coupon (10 cm²)', 'RED coupon (1 cm²)', 'Anode', 'Copper ground', 'Zinc ribbon', 'Ref cell', 'Foreign line', 'Casing', 'SSD', 'Unknown'];
-const LEAD_COND = [['ok', 'OK', 'good'], ['broken', 'Broken', 'warn'], ['disc', 'Disconnected', 'warn']];
+const LEAD_TO = ['Pipe', 'Coupon 1', 'Coupon 2', 'Coupon', 'Stationary ref cell', 'Foreign line', 'Foreign line ref cell', 'Anode', 'Copper ground', 'Retired FL21-13', 'Zinc ribbon', 'Casing', 'SSD', 'Unknown'];
+const LEAD_COND = [['ok', 'OK', 'good'], ['broken', 'Broken', 'warn'], ['disc', 'Disconnected', 'warn'], ['missing', 'Missing', 'warn']];
 const SSD_STATE = [['conn', 'Connected', 'good'], ['disc', 'Disconnected', ''], ['miswired', 'Miswired', 'warn']];
 function eff(d) { const o = st.pts[d.id] && st.pts[d.id].ov; if (!o) return d; const e = Object.assign({}, d); ['type', 'mit', 'note', 'tag'].forEach(k => { if (o[k]) e[k] = o[k]; }); e.drawingType = d.type; return e; }
 function allPoints() { return (job.points || []).concat(st.added || []).map(eff); }
@@ -361,7 +361,10 @@ function pointDone(def) {
   const T = TYPES[def.type]; if (!T.phase.length) return phaseDone(def, p, 'x');
   return phaseDone(def, p, 'u') && phaseDone(def, p, 'm');
 }
-function densityMA(mA, which) { const o = job.options || {}; const a = Number(which === 'g' ? (o.greenAreaCm2 || 10) : (o.redAreaCm2 || 1)); const i = num(mA); return i == null ? null : (i / 1000) / (a / 10000); }
+function cpnName(p, w) { const c = p && p.cpn && p.cpn[w]; return (c && c.name && c.name.trim()) || (w === 'g' ? 'GREEN' : 'RED'); }
+function cpnArea(p, w) { const o = job.options || {}; const c = p && p.cpn && p.cpn[w]; const v = c ? num(c.area) : null; return v || Number(w === 'g' ? (o.greenAreaCm2 || 10) : (o.redAreaCm2 || 1)); }
+function densityMA(mA, which, p) { const a = cpnArea(p, which); const i = num(mA); return i == null ? null : (i / 1000) / (a / 10000); }
+function fieldLabel(key) { const f = F[key]; if (!f.cp || view.name !== 'point') return f.l; const p = st.pts[view.id]; return f.l.replace(/^(GREEN|RED)/, cpnName(p, f.cp)); }
 function density(uA) { const a = Number((job.options && job.options.couponAreaCm2) || 1); const i = num(uA); return i == null ? null : i / (a * 100); }
 function checks(def) {
   const p = ps(def.id), T = TYPES[def.type] || { phase: [], once: [] }, out = [];
@@ -370,7 +373,7 @@ function checks(def) {
     const r = p[k] || {}, nm = k === 'u' ? 'Unmitigated' : 'Mitigated';
     const ac = num(r.ac); if (ac != null && ac >= 15) out.push({ lvl: 'bad', msg: nm + ' AC is ' + ac + ' VAC, at or over the 15 VAC safety limit.' });
     const dc = num(r.dc_on); if (dc != null && dc > -0.5) out.push({ lvl: 'warn', msg: nm + ' DC ON is ' + dc + ' V. That is weak or positive, so check the pipe test lead.' });
-    if (def.type === 'cts2') [['g', 'GREEN'], ['r', 'RED']].forEach(([w, nmC]) => { const j = densityMA(r[w + 'c_iac'], w); if (j != null && j > 100) out.push({ lvl: 'bad', msg: nm + ' ' + nmC + ' coupon AC density ' + j.toFixed(1) + ' A/m². AC corrosion likely (over 100).' }); else if (j != null && j > 20) out.push({ lvl: 'warn', msg: nm + ' ' + nmC + ' coupon AC density ' + j.toFixed(1) + ' A/m². AC corrosion possible (20 to 100).' }); });
+    if (def.type === 'cts2') [['g', 'GREEN'], ['r', 'RED']].forEach(([w, nmC]) => { const j = densityMA(r[w + 'c_iac'], w, p); nmC = cpnName(p, w); if (j != null && j > 100) out.push({ lvl: 'bad', msg: nm + ' ' + nmC + ' coupon AC density ' + j.toFixed(1) + ' A/m². AC corrosion likely (over 100).' }); else if (j != null && j > 20) out.push({ lvl: 'warn', msg: nm + ' ' + nmC + ' coupon AC density ' + j.toFixed(1) + ' A/m². AC corrosion possible (20 to 100).' }); });
     ['dc_off', 'gc_off', 'rc_off', 'c_off'].forEach(f => { const v = num(r[f]); if (v != null && v > -0.85) out.push({ lvl: 'bad', msg: nm + ' ' + F[f].l + ' is ' + v + ' V, more positive than -0.850 V.' }); });
     if (def.type === 'cts') { const j = density(r.c_iac); if (j != null && j > 100) out.push({ lvl: 'bad', msg: nm + ' coupon AC density ' + j.toFixed(1) + ' A/m². AC corrosion likely (over 100).' }); else if (j != null && j > 20) out.push({ lvl: 'warn', msg: nm + ' coupon AC density ' + j.toFixed(1) + ' A/m². AC corrosion possible (20 to 100).' }); }
   });
@@ -405,7 +408,7 @@ function checks(def) {
     if (p.ssdFound === 'miswired') out.push({ lvl: 'warn', msg: 'SSD found miswired. Say what was wrong and whether it was fixed.' });
     if (p.status === 'tested' && phaseDone(def, p, 'u') && phaseDone(def, p, 'm') && p.ssdLeft !== 'conn') out.push({ lvl: 'warn', msg: p.ssdLeft ? 'SSD left ' + (p.ssdLeft === 'disc' ? 'disconnected' : 'miswired') + '.' : 'Both surveys done. Record whether the SSD was left connected.' });
   }
-  (p.leads || []).forEach((l, i) => { if (l.cond === 'broken' || l.cond === 'disc') out.push({ lvl: 'warn', msg: 'Test lead ' + (l.color || (i + 1)) + (l.to ? ' to ' + l.to.toLowerCase() : '') + ' is ' + (l.cond === 'broken' ? 'broken' : 'disconnected') + '.' }); });
+  (p.leads || []).forEach((l, i) => { if (l.cond === 'broken' || l.cond === 'disc' || l.cond === 'missing') out.push({ lvl: 'warn', msg: 'Test lead ' + (l.color || (i + 1)) + (l.to ? ' to ' + l.to.toLowerCase() : '') + ' is ' + ({ broken: 'broken', disc: 'disconnected', missing: 'missing' }[l.cond]) + '.' }); });
   return out;
 }
 
@@ -540,7 +543,7 @@ function settingsHtml() {
 
 function numField(path, key, val, sgnState) {
   const f = F[key]; const id = 'f_' + path.replace(/\W/g, '_');
-  const lab = '<label class="lbl" for="' + id + '">' + esc(f.l) + (f.u ? ' <span>(' + esc(f.u) + ')</span>' : '') + '</label>';
+  const lab = '<label class="lbl" for="' + id + '">' + esc(fieldLabel(key)) + (f.u ? ' <span>(' + esc(f.u) + ')</span>' : '') + '</label>';
   if (f.text) return '<div class="f">' + lab + '<input type="text" id="' + id + '" data-bind="' + path + '" value="' + esc(val) + '" autocomplete="off"></div>';
   return '<div class="f">' + lab + numInput(id, path, val, f.sign, sgnState) + '</div>';
 }
@@ -556,7 +559,7 @@ function phaseCard(def, p, k) {
   if (k === 'mit' && T.mitOnly) fields = fields.concat(T.mitOnly);
   let h = (o.scanTip ? '<div class="hint" style="margin:-4px 0 10px">To scan instead of type: tap a box, tap it again, choose Scan Text (iPhone) or the scan button on the keyboard, point at the meter, then Insert. Check the number before moving on.</div>' : '') +
     '<div class="grid">' + fields.map(f => numField(key + '.' + f, f, p[key][f], p.sg[key + '.' + f])).join('') + '</div>';
-  if (def.type === 'cts2') { const bits = [['g', 'GREEN'], ['r', 'RED']].map(([w, n]) => { const j = densityMA(p[key][w + 'c_iac'], w); return j == null ? '' : n + ' <b class="mono">' + j.toFixed(2) + ' A/m²</b>'; }).filter(Boolean); if (bits.length) h += '<div class="hint">AC current density: ' + bits.join(', ') + '</div>'; }
+  if (def.type === 'cts2') { const bits = [['g', 'GREEN'], ['r', 'RED']].map(([w]) => { const j = densityMA(p[key][w + 'c_iac'], w, p); return j == null ? '' : cpnName(p, w) + ' <b class="mono">' + j.toFixed(2) + ' A/m²</b>'; }).filter(Boolean); if (bits.length) h += '<div class="hint">AC current density: ' + bits.join(', ') + '</div>'; }
   if (def.type === 'cts') { const j = density(p[key].c_iac); if (j != null) h += '<div class="hint">AC current density: <b class="mono">' + j.toFixed(2) + ' A/m²</b> (coupon ' + esc(o.couponAreaCm2 || 1) + ' cm²)</div>'; }
   h += extraRows(p, key);
   const by = p.by[key];
@@ -595,6 +598,11 @@ function pointHtml(id) {
   h += '</div></div>';
   // checks (live)
   h += '<div id="warnBox">' + warnHtml(def) + '</div>';
+  if (def.type === 'cts2') {
+    const c = p.cpn || {};
+    h += '<div class="card"><h2>Coupons at this station</h2><div class="hint" style="margin:-4px 0 10px">Name each coupon as it is labeled (for example East and West) and its size. The GREEN boxes below are coupon 1, the RED boxes are coupon 2.</div>' +
+      [['g', 'Coupon 1', 'GREEN', 10], ['r', 'Coupon 2', 'RED', 1]].map(([w, t, dn, da]) => '<div class="row2" style="margin-bottom:8px"><div class="f"><label class="lbl" for="cpn_' + w + '">' + t + ' label</label><input type="text" id="cpn_' + w + '" data-bind="cpn.' + w + '.name" value="' + esc((c[w] || {}).name) + '" placeholder="' + dn + '" autocomplete="off"></div><div class="f"><label class="lbl" for="cpa_' + w + '">Size (cm²)</label><div class="num nosign"><input type="text" inputmode="decimal" id="cpa_' + w + '" data-bind="cpn.' + w + '.area" value="' + esc((c[w] || {}).area) + '" placeholder="' + (w === 'g' ? ((job.options || {}).greenAreaCm2 || da) : ((job.options || {}).redAreaCm2 || da)) + '" autocomplete="off"></div></div></div>').join('') + '</div>';
+  }
   // readings by phase, current first
   if (T.phase.length) {
     const order = st.phase === 'unmit' ? ['unmit', 'mit'] : ['mit', 'unmit'];
@@ -636,12 +644,12 @@ function leadsHtml(p) {
   if (!L.length) return '<div><button class="btn small" data-act="leadadd">Record test leads</button><div class="hint">' + ((job.options || {}).recordLeads ? 'Add one row per lead in the test station.' : 'Only when the leads are wrong, extra or missing.') + '</div></div>';
   let h = '<div><span class="lbl">Test leads</span><div class="legs">';
   L.forEach((l, i) => {
-    h += '<div class="leg"><div class="row2"><div class="f"><label class="lbl" for="ldc' + i + '">Color or tag</label><input type="text" id="ldc' + i + '" data-bind="leads.' + i + '.color" value="' + esc(l.color) + '" placeholder="e.g. White" autocomplete="off"></div>' +
+    h += '<div class="leg"><div class="row2"><div class="f"><label class="lbl" for="ldc' + i + '">Label or color</label><input type="text" id="ldc' + i + '" data-bind="leads.' + i + '.color" value="' + esc(l.color) + '" placeholder="e.g. Marathon ref cell" autocomplete="off"></div>' +
       '<div class="f"><label class="lbl" for="lds' + i + '">Size and type</label><input type="text" id="lds' + i + '" data-bind="leads.' + i + '.size" value="' + esc(l.size) + '" placeholder="e.g. #10 THHN" autocomplete="off"></div></div>' +
-      '<div class="f" style="margin-top:8px"><label class="lbl" for="ldt' + i + '">Goes to</label><select id="ldt' + i + '" data-bind="leads.' + i + '.to"><option value="">Pick one</option>' + LEAD_TO.map(o => '<option' + (l.to === o ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></div>' +
+      '<div class="f" style="margin-top:8px"><label class="lbl" for="ldt' + i + '">Goes to</label><input type="text" id="ldt' + i + '" list="leadToList" data-bind="leads.' + i + '.to" value="' + esc(l.to) + '" placeholder="Pick or type, e.g. Marathon ref cell" autocomplete="off"></div>' +
       '<div class="btns" style="margin-top:8px;justify-content:space-between;align-items:center"><div class="seg small">' + LEAD_COND.map(c => '<button data-act="leadcond" data-i="' + i + '" data-v="' + c[0] + '" data-tone="' + c[2] + '" aria-pressed="' + (l.cond === c[0]) + '">' + c[1] + '</button>').join('') + '</div><button class="btn small ghost" data-act="leaddel" data-i="' + i + '">Remove</button></div></div>';
   });
-  h += '</div><div class="btns" style="margin-top:8px"><button class="btn small" data-act="leadadd">Add a lead</button><button class="btn small" data-act="leadcopy">Copy last</button></div></div>';
+  h += '</div><datalist id="leadToList">' + LEAD_TO.map(o => '<option value="' + esc(o) + '">').join('') + '</datalist><div class="btns" style="margin-top:8px"><button class="btn small" data-act="leadadd">Add a lead</button><button class="btn small" data-act="leadcopy">Copy last</button></div></div>';
   return h;
 }
 function fieldChangesHtml(def, p) {
@@ -924,6 +932,7 @@ function refreshWarn() { const box = $('#warnBox'); if (box && view.name === 'po
 document.addEventListener('change', async e => {
   const t = e.target;
   if (t.id === 'dwgFile' && viewer) { openViewer(viewer.page, Number(t.value)); return; }
+  if (t.matches('[data-bind^="cpn."]') && view.name === 'point') { view.keepScroll = true; render(); return; }
   if (t.matches('select[data-bind]') && view.name === 'point') { setPath(t.dataset.bind, t.value); touch(view.id); save(); refreshWarn(); return; }
   if (t.matches('[data-ovtype]') && view.name === 'point') {
     const p = ps(view.id); p.ov = p.ov || {}; const raw = (job.points || []).concat(st.added || []).find(x => x.id === view.id);
