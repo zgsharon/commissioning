@@ -183,7 +183,7 @@
 <script>
 (function () {
 'use strict';
-const APP_VERSION = '1.15 (2026-12-08)';
+const APP_VERSION = '1.17 (2026-12-08)';
 
 // ---------- field and point type definitions ----------
 // sign: 'neg' fields show a minus toggle that starts on minus (typed value is the magnitude); 'pm' starts on minus but is often positive.
@@ -327,15 +327,31 @@ function saveJobDef() {
 let saveT;
 function save(now) { clearTimeout(saveT); const f = () => { if (job && st) store('icgc:st:' + job.id, st); }; if (now) f(); else saveT = setTimeout(f, 250); }
 function newState() { return { drawings: [], tech: [], phase: (job.options && job.options.firstPhase) || 'unmit', sort: 'drawing', pts: {}, added: [], dates: [], crewExtra: [] }; }
+/* Job files can rename test points with renames: { oldId: newId }. Readings and photos move to the new name. */
+function applyRenames() {
+  const R = (job && job.renames) || {}; const olds = Object.keys(R).filter(o => R[o] && R[o] !== o); if (!olds.length) return;
+  let moved = false;
+  olds.forEach(o => { const n = R[o]; if (st.pts[o] && !st.pts[n]) { st.pts[n] = st.pts[o]; delete st.pts[o]; moved = true; } });
+  if (moved) save(true);
+  const jid = job.id;
+  idb('readwrite', s => { const r = s.openCursor(IDBKeyRange.bound(jid + '/', jid + '/\uffff')); r.onsuccess = () => { const c = r.result; if (!c) return; const v = c.value; if (v.point && R[v.point] && R[v.point] !== v.point) { v.point = R[v.point]; c.update(v); } c.continue(); }; })
+    .then(() => { if (job && job.id === jid && view.name === 'pt') render(); }).catch(() => {});
+}
 function openJob(id) {
   const j = store('icgc:job:' + id); if (!j) return false;
-  job = j; st = store('icgc:st:' + id) || newState(); store('icgc:active', id); return true;
+  job = j; st = store('icgc:st:' + id) || newState(); store('icgc:active', id); applyRenames(); return true;
 }
 const LEAD_TO = ['Pipe', 'Coupon 1', 'Coupon 2', 'Coupon', 'Stationary ref cell', 'Foreign line', 'Foreign line ref cell', 'Anode', 'Copper ground', 'Retired FL21-13', 'Zinc ribbon', 'Casing', 'SSD', 'Unknown'];
 const LEAD_COND = [['ok', 'OK', 'good'], ['broken', 'Broken', 'warn'], ['disc', 'Disconnected', 'warn'], ['missing', 'Missing', 'warn']];
 const SSD_STATE = [['conn', 'Connected', 'good'], ['disc', 'Disconnected', ''], ['miswired', 'Miswired', 'warn']];
-function eff(d) { const o = st.pts[d.id] && st.pts[d.id].ov; if (!o) return d; const e = Object.assign({}, d); ['type', 'mit', 'note', 'tag'].forEach(k => { if (o[k]) e[k] = o[k]; }); e.drawingType = d.type; return e; }
-function allPoints() { return (job.points || []).concat(st.added || []).map(eff); }
+function eff(d) { const o = st.pts[d.id] && st.pts[d.id].ov; if (!o) return d; const e = Object.assign({}, d); ['type', 'mit', 'note', 'tag', 'name'].forEach(k => { if (o[k]) e[k] = o[k]; }); e.drawingType = d.type; return e; }
+function nm(d) { return (d && (d.name || d.id)) || ''; }
+function allPoints() {
+  const A = st.added || [], out = [], put = id => A.filter(x => x.after === id).forEach(x => { out.push(x); put(x.id); });
+  (job.points || []).forEach(d => { out.push(d); put(d.id); });
+  A.forEach(x => { if (out.indexOf(x) < 0) out.push(x); });
+  return out.map(eff);
+}
 function pointDef(id) { return allPoints().find(p => p.id === id); }
 function ps(id) {
   if (!st.pts[id]) st.pts[id] = { status: 'tested', u: {}, m: {}, x: {}, sg: {}, chk: {}, er: {}, extra: { u: [], m: [] }, rem: '', by: {} };
@@ -508,14 +524,15 @@ function ptRow(d) {
   if (p.m.ac) vals.push('M <span class="val">' + esc(p.m.ac) + '</span> VAC');
   if (p.m.ssd_a) vals.push('SSD <span class="val">' + esc(p.m.ssd_a) + '</span> A');
   if (dist != null) vals.push(fmtFt(dist) + ' away');
-  return '<button class="pt" data-act="pt" data-id="' + esc(d.id) + '"><div><div class="id">' + esc(d.id) + (d.added ? ' <span class="pill off">added</span>' : '') + (d.tag ? ' <span class="sub">(' + esc(d.tag) + ')</span>' : '') + '</div><div class="ty">' + esc(T.name) + (d.mit ? ', ' + esc(d.mit) : '') + (d.sheet ? ', sheet ' + esc(d.sheet) : '') + '</div></div><div class="right">' + pills + '</div>' + (vals.length ? '<div class="vals">' + vals.join('<span>·</span>') + '</div>' : '') + '</button>';
+  return '<button class="pt" data-act="pt" data-id="' + esc(d.id) + '"><div><div class="id">' + esc(nm(d)) + (d.added ? ' <span class="pill off">added</span>' : '') + (d.tag ? ' <span class="sub">(' + esc(d.tag) + ')</span>' : '') + '</div><div class="ty">' + esc(T.name) + (d.mit ? ', ' + esc(d.mit) : '') + (d.sheet ? ', sheet ' + esc(d.sheet) : '') + '</div></div><div class="right">' + pills + '</div>' + (vals.length ? '<div class="vals">' + vals.join('<span>·</span>') + '</div>' : '') + '</button>';
 }
 function baseFields(T) { const o = job.options || {}; if (!o.baseline) return []; return ((T.phase && T.phase.length && o.baselinePipe !== false) ? ['base_dc', 'base_ac'] : []).concat(T.base || []); }
 function typeKeys() { return Object.keys(TYPES).filter(k => !(k === 'cts' && (job.options || {}).sheetLayout === 'cp')); }
 function addPointHtml() {
-  return '<div class="leg" style="margin-top:10px"><div class="stack">' +
+  const src = view.addFrom ? pointDef(view.addFrom) : null;
+  return '<div class="leg" style="margin-top:10px"><div class="stack">' + (src ? '<div class="hint">Same location and sheet as ' + esc(nm(src)) + '.</div>' : '') +
     '<div class="row2"><div class="f"><label class="lbl" for="apId">Point ID</label><input type="text" id="apId" placeholder="e.g. SSD 19B" autocomplete="off"></div>' +
-    '<div class="f"><label class="lbl" for="apType">Type</label><select id="apType">' + typeKeys().map(k => '<option value="' + k + '"' + (k === 'other' ? ' selected' : '') + '>' + TYPES[k].name + '</option>').join('') + '</select></div></div>' +
+    '<div class="f"><label class="lbl" for="apType">Type</label><select id="apType">' + typeKeys().map(k => '<option value="' + k + '"' + (k === (src ? src.type : 'other') ? ' selected' : '') + '>' + TYPES[k].name + '</option>').join('') + '</select></div></div>' +
     '<div class="row2"><div class="f"><label class="lbl" for="apMit">Mitigation ID</label><input type="text" id="apMit" placeholder="optional" autocomplete="off"></div>' +
     '<div class="f"><label class="lbl" for="apNote">Note</label><input type="text" id="apNote" placeholder="optional" autocomplete="off"></div></div>' +
     '<div class="btns"><button class="btn primary" data-act="addpt">Add test point</button><button class="btn" data-act="addpt-cancel">Cancel</button></div></div></div>';
@@ -577,7 +594,9 @@ function extraRows(p, key) {
 function pointHtml(id) {
   const def = pointDef(id); if (!def) { view = { name: 'job' }; return jobHtml(); }
   const p = ps(id), T = TYPES[def.type] || TYPES.ts, pts = allPoints(), idx = pts.findIndex(x => x.id === id);
-  let h = '<div class="top"><div><button class="back" data-act="job">' + esc(job.line) + ' test points</button><h1>' + esc(def.id) + '</h1><div class="sub">' + esc(T.name) + (def.mit ? ', ' + esc(def.mit) : '') + '</div></div></div>';
+  let h = '<div class="top"><div><button class="back" data-act="job">' + esc(job.line) + ' test points</button><h1>' + esc(nm(def)) + '</h1><div class="sub">' + esc(T.name) + (def.mit ? ', ' + esc(def.mit) : '') + '</div></div></div>';
+  h += '<div class="btns" style="margin:0 0 10px"><button class="btn small" data-act="editpt"' + (view.edit ? ' aria-pressed="true"' : '') + '>' + (view.edit ? 'Done editing' : 'Edit this point') + '</button><button class="btn small" data-act="addhere">Add a point here</button></div>';
+  if (view.edit) h += editPointHtml(def, p);
   h += phaseBar(true);
   // design info
   h += '<div class="card"><h2>From the drawings</h2><dl class="design">';
@@ -631,7 +650,7 @@ function pointHtml(id) {
   }
   h += photosHtml(def, T);
   h += '<div class="card"><h2>Remarks</h2><textarea id="rem" data-bind="rem" placeholder="Notes for the report. Goes in the Inspection Remarks column.">' + esc(p.rem) + '</textarea></div>';
-  h += '<div class="nav2">' + (idx > 0 ? '<button class="btn" data-act="pt" data-id="' + esc(pts[idx - 1].id) + '">← ' + esc(pts[idx - 1].id) + '</button>' : '<span></span>') + (idx < pts.length - 1 ? '<button class="btn" data-act="pt" data-id="' + esc(pts[idx + 1].id) + '">' + esc(pts[idx + 1].id) + ' →</button>' : '') + '</div>';
+  h += '<div class="nav2">' + (idx > 0 ? '<button class="btn" data-act="pt" data-id="' + esc(pts[idx - 1].id) + '">← ' + esc(nm(pts[idx - 1])) + '</button>' : '<span></span>') + (idx < pts.length - 1 ? '<button class="btn" data-act="pt" data-id="' + esc(pts[idx + 1].id) + '">' + esc(nm(pts[idx + 1])) + ' →</button>' : '') + '</div>';
   if (def.added) h += '<div style="margin-top:16px">' + (pending && pending.kind === 'delpt' ? confirmHtml() : '<button class="btn small danger" data-act="delpt">Remove this added test point</button>') + '</div>';
   return h;
 }
@@ -651,6 +670,16 @@ function leadsHtml(p) {
   });
   h += '</div><datalist id="leadToList">' + LEAD_TO.map(o => '<option value="' + esc(o) + '">').join('') + '</datalist><div class="btns" style="margin-top:8px"><button class="btn small" data-act="leadadd">Add a lead</button><button class="btn small" data-act="leadcopy">Copy last</button></div></div>';
   return h;
+}
+function editPointHtml(def, p) {
+  const o = p.ov || {}, raw = (job.points || []).concat(st.added || []).find(x => x.id === def.id) || def;
+  return '<div class="card"><h2>Edit this point</h2><div class="stack">' +
+    '<div class="f"><label class="lbl" for="edName">Name in the app and report</label><input type="text" id="edName" data-bind="ov.name" value="' + esc(o.name) + '" placeholder="' + esc(raw.id) + '" autocomplete="off"><div class="hint">Leave blank to keep ' + esc(raw.id) + '. Readings and photos stay with the point.</div></div>' +
+    '<div class="row2"><div class="f"><label class="lbl" for="edType">Type' + (raw.type !== def.type ? ' (drawings: ' + esc(TYPES[raw.type] ? TYPES[raw.type].name : raw.type) + ')' : '') + '</label><select id="edType" data-ovtype="1">' + typeKeys().map(k => '<option value="' + k + '"' + (def.type === k ? ' selected' : '') + '>' + TYPES[k].name + '</option>').join('') + '</select></div>' +
+    '<div class="f"><label class="lbl" for="edTag">Label on the station</label><input type="text" id="edTag" data-bind="ov.tag" value="' + esc(o.tag) + '" placeholder="as written on the tag" autocomplete="off"></div></div>' +
+    '<div class="row2"><div class="f"><label class="lbl" for="edMit">Mitigation ID</label><input type="text" id="edMit" data-bind="ov.mit" value="' + esc(o.mit) + '" placeholder="' + esc(raw.mit || '') + '" autocomplete="off"></div>' +
+    '<div class="f"><label class="lbl" for="edNote">Note</label><input type="text" id="edNote" data-bind="ov.note" value="' + esc(o.note) + '" placeholder="' + esc(raw.note || '') + '" autocomplete="off"></div></div>' +
+    '<div class="hint">The name changes in the list when you tap Done editing.</div></div></div>';
 }
 function fieldChangesHtml(def, p) {
   const o = p.ov || {}, used = p.match === 'no' || (p.leads && p.leads.length) || o.type || o.mit || o.tag || o.note;
@@ -813,11 +842,15 @@ document.addEventListener('click', async e => {
     case 'addtech': { const v = $('#newTech').value.trim(); if (v) { st.crewExtra.push(v); st.tech.push(v); save(); view.keepScroll = true; render(); } break; }
     case 'sort': st.sort = d.v; save(); if (d.v === 'near') startWatch(); else stopWatch(); view.keepScroll = true; render(); break;
     case 'addpt-open': view.addOpen = true; view.keepScroll = true; render(); setTimeout(() => { const x = $('#apId'); if (x) x.focus(); }, 50); break;
-    case 'addpt-cancel': view.addOpen = false; view.keepScroll = true; render(); break;
+    case 'addpt-cancel': view.addOpen = false; view.addFrom = null; view.keepScroll = true; render(); break;
+    case 'editpt': view.edit = !view.edit; view.keepScroll = true; render(); break;
+    case 'addhere': { const from = view.id; view = { name: 'job', addOpen: true, addFrom: from }; render(); setTimeout(() => { const x = $('#apId'); if (x) { x.scrollIntoView({ block: 'center' }); x.focus(); } }, 50); break; }
     case 'addpt': {
       const id = $('#apId').value.trim(); if (!id) { toast('Give the test point an ID first.'); break; }
       if (pointDef(id)) { toast(id + ' is already in the list.'); break; }
+      const src = view.addFrom ? pointDef(view.addFrom) : null, sp = src ? ps(src.id) : null;
       const def = { id, type: $('#apType').value, mit: $('#apMit').value.trim(), note: $('#apNote').value.trim(), added: true, lat: null, lon: null };
+      if (src) { def.lat = sp.gps ? sp.gps.lat : src.lat; def.lon = sp.gps ? sp.gps.lon : src.lon; def.sheet = src.sheet || ''; def.after = src.id; if (!def.note) def.note = 'Added at ' + nm(src) + '.'; }
       st.added.push(def); save(true); view = { name: 'point', id }; render(); break;
     }
     case 'delpt': pending = { kind: 'delpt', msg: 'Remove ' + view.id + ' and its readings? Photos stay until the job is deleted.', yes: 'Remove' }; view.keepScroll = true; render(); break;
@@ -984,7 +1017,7 @@ function loadJobDef(j) {
   if (!j || j.kind !== 'icg-commissioning-job' || !Array.isArray(j.points)) throw new Error('That is not a commissioning job file.');
   const existed = !!store('icgc:job:' + j.id);
   job = j; saveJobDef();
-  st = store('icgc:st:' + j.id) || newState(); save(true);
+  st = store('icgc:st:' + j.id) || newState(); save(true); applyRenames();
   view = { name: 'job' }; render();
   toast(existed ? 'Job file updated. Your readings were kept.' : j.line + ' loaded with ' + j.points.length + ' test points.');
 }
@@ -1003,9 +1036,11 @@ async function readRestore(file) {
 }
 async function applyRestore(data, photos) {
   job = data.job; saveJobDef(); st = data.state; st.savedPhotos = st.savedPhotos || {}; photos.forEach(p => { st.savedPhotos[p.key] = 1; }); save(true);
+  photos.forEach(p => { const R = job.renames || {}; if (R[p.point]) p.point = R[p.point]; });
   const have = new Set((await jobPhotos(job.id, false)).map(r => r.key));
   let n = 0;
   for (const ph of photos) { if (have.has(ph.key)) continue; await putPhoto({ key: ph.key, job: job.id, point: ph.point, slot: ph.slot, caption: ph.caption || '', t: ph.t, gps: ph.gps || null, bytes: ph.bytes }); n++; }
+  applyRenames();
   view = { name: 'job' }; render(); toast('Restored ' + job.line + (n ? ' with ' + n + ' photos' : ''));
 }
 
@@ -1027,7 +1062,7 @@ function readingsCsv() {
   pts.forEach((d, n) => {
     const p = ps(d.id), T = TYPES[d.type] || { checks: [] }, off = distFt(d.lat, d.lon, p.gps && p.gps.lat, p.gps && p.gps.lon);
     const ju = density(p.u.c_iac), jm = density(p.m.c_iac);
-    const r = [n + 1, d.id, (TYPES[d.type] || {}).name || d.type, d.mit || '', d.lat ?? '', d.lon ?? '', p.gps ? p.gps.lat.toFixed(6) : '', p.gps ? p.gps.lon.toFixed(6) : '', off == null ? '' : Math.round(off), (STATUS.find(s => s[0] === p.status) || [])[1],
+    const r = [n + 1, nm(d), (TYPES[d.type] || {}).name || d.type, d.mit || '', d.lat ?? '', d.lon ?? '', p.gps ? p.gps.lat.toFixed(6) : '', p.gps ? p.gps.lon.toFixed(6) : '', off == null ? '' : Math.round(off), (STATUS.find(s => s[0] === p.status) || [])[1],
       p.u.dc_on, p.u.dc_off, p.u.ac, p.u.c_ac, p.u.c_iac, ju == null ? '' : ju.toFixed(2), p.u.c_dc, p.u.c_disc, p.u.c_idc,
       p.m.dc_on, p.m.dc_off, p.m.ac, p.m.ssd_a, p.m.c_ac, p.m.c_iac, jm == null ? '' : jm.toFixed(2), p.m.c_dc, p.m.c_disc, p.m.c_idc, p.x.ref];
     for (let i = 0; i < maxLegs; i++) { const l = (p.legs || [])[i] || {}; r.push(l.label, l.len, l.pot, l.r1, l.r2); }
@@ -1050,7 +1085,7 @@ function typeReadings(p) {
   return out.join('; ');
 }
 function kml() {
-  const pm = allPoints().map(d => { const p = ps(d.id); const la = p.gps ? p.gps.lat : d.lat, lo = p.gps ? p.gps.lon : d.lon; if (la == null) return ''; return '<Placemark><name>' + esc(d.id) + '</name><description>' + esc(((TYPES[d.type] || {}).name || '') + (d.mit ? ', ' + d.mit : '') + (p.gps ? ', field GPS' : ', design GPS (not captured)') + (p.rem ? '. ' + p.rem : '')) + '</description><Point><coordinates>' + lo + ',' + la + ',0</coordinates></Point></Placemark>'; }).join('');
+  const pm = allPoints().map(d => { const p = ps(d.id); const la = p.gps ? p.gps.lat : d.lat, lo = p.gps ? p.gps.lon : d.lon; if (la == null) return ''; return '<Placemark><name>' + esc(nm(d)) + '</name><description>' + esc(((TYPES[d.type] || {}).name || '') + (d.mit ? ', ' + d.mit : '') + (p.gps ? ', field GPS' : ', design GPS (not captured)') + (p.rem ? '. ' + p.rem : '')) + '</description><Point><coordinates>' + lo + ',' + la + ',0</coordinates></Point></Placemark>'; }).join('');
   return '<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>' + esc(job.line + ' as-found') + '</name>' + pm + '</Document></kml>';
 }
 async function buildPackage(withPhotos, all) {
