@@ -183,7 +183,7 @@
 <script>
 (function () {
 'use strict';
-const APP_VERSION = '1.17 (2026-12-08)';
+const APP_VERSION = '1.18 (2026-12-10)';
 
 // ---------- field and point type definitions ----------
 // sign: 'neg' fields show a minus toggle that starts on minus (typed value is the magnitude); 'pm' starts on minus but is often positive.
@@ -389,7 +389,7 @@ function checks(def) {
     const r = p[k] || {}, nm = k === 'u' ? 'Unmitigated' : 'Mitigated';
     const ac = num(r.ac); if (ac != null && ac >= 15) out.push({ lvl: 'bad', msg: nm + ' AC is ' + ac + ' VAC, at or over the 15 VAC safety limit.' });
     const dc = num(r.dc_on); if (dc != null && dc > -0.5) out.push({ lvl: 'warn', msg: nm + ' DC ON is ' + dc + ' V. That is weak or positive, so check the pipe test lead.' });
-    if (def.type === 'cts2') [['g', 'GREEN'], ['r', 'RED']].forEach(([w, nmC]) => { const j = densityMA(r[w + 'c_iac'], w, p); nmC = cpnName(p, w); if (j != null && j > 100) out.push({ lvl: 'bad', msg: nm + ' ' + nmC + ' coupon AC density ' + j.toFixed(1) + ' A/m². AC corrosion likely (over 100).' }); else if (j != null && j > 20) out.push({ lvl: 'warn', msg: nm + ' ' + nmC + ' coupon AC density ' + j.toFixed(1) + ' A/m². AC corrosion possible (20 to 100).' }); });
+    if (hasCpn(def)) [['g', 'GREEN'], ['r', 'RED']].forEach(([w, nmC]) => { const j = densityMA(r[w + 'c_iac'], w, p); nmC = cpnName(p, w); if (j != null && j > 100) out.push({ lvl: 'bad', msg: nm + ' ' + nmC + ' coupon AC density ' + j.toFixed(1) + ' A/m². AC corrosion likely (over 100).' }); else if (j != null && j > 20) out.push({ lvl: 'warn', msg: nm + ' ' + nmC + ' coupon AC density ' + j.toFixed(1) + ' A/m². AC corrosion possible (20 to 100).' }); });
     ['dc_off', 'gc_off', 'rc_off', 'c_off'].forEach(f => { const v = num(r[f]); if (v != null && v > -0.85) out.push({ lvl: 'bad', msg: nm + ' ' + F[f].l + ' is ' + v + ' V, more positive than -0.850 V.' }); });
     if (def.type === 'cts') { const j = density(r.c_iac); if (j != null && j > 100) out.push({ lvl: 'bad', msg: nm + ' coupon AC density ' + j.toFixed(1) + ' A/m². AC corrosion likely (over 100).' }); else if (j != null && j > 20) out.push({ lvl: 'warn', msg: nm + ' coupon AC density ' + j.toFixed(1) + ' A/m². AC corrosion possible (20 to 100).' }); }
   });
@@ -416,7 +416,7 @@ function checks(def) {
   if (def.type === 'anode' && num(p.x.an_i) === 0) out.push({ lvl: 'warn', msg: 'Anode current is zero. Check the anode lead and shunt.' });
   const o2 = job.options || {};
   if (p.status === 'tested' && p.t) {
-    const bf2 = baseFields(T); if (bf2.length && bf2.every(f => p.x[f] == null || p.x[f] === '')) out.push({ lvl: 'info', msg: 'Baseline not recorded yet.' });
+    const bf2 = baseFields(T, def); if (bf2.length && bf2.every(f => p.x[f] == null || p.x[f] === '')) out.push({ lvl: 'info', msg: 'Baseline not recorded yet.' });
     if (o2.recordLeads && !(p.leads && p.leads.length)) out.push({ lvl: 'info', msg: 'Test leads not recorded yet.' });
   }
   if (p.match === 'no') out.push({ lvl: 'info', msg: 'Differs from the drawings' + (p.diff ? ': ' + p.diff : '. Say what is different in Field changes.') });
@@ -526,7 +526,16 @@ function ptRow(d) {
   if (dist != null) vals.push(fmtFt(dist) + ' away');
   return '<button class="pt" data-act="pt" data-id="' + esc(d.id) + '"><div><div class="id">' + esc(nm(d)) + (d.added ? ' <span class="pill off">added</span>' : '') + (d.tag ? ' <span class="sub">(' + esc(d.tag) + ')</span>' : '') + '</div><div class="ty">' + esc(T.name) + (d.mit ? ', ' + esc(d.mit) : '') + (d.sheet ? ', sheet ' + esc(d.sheet) : '') + '</div></div><div class="right">' + pills + '</div>' + (vals.length ? '<div class="vals">' + vals.join('<span>·</span>') + '</div>' : '') + '</button>';
 }
-function baseFields(T) { const o = job.options || {}; if (!o.baseline) return []; return ((T.phase && T.phase.length && o.baselinePipe !== false) ? ['base_dc', 'base_ac'] : []).concat(T.base || []); }
+const CPN_F = ['gc_on', 'gc_off', 'gc_ac', 'gc_iac', 'gc_idc', 'rc_on', 'rc_off', 'rc_ac', 'rc_iac', 'rc_idc'];
+/* Coupons on any test point: cts2 always, otherwise job.options.coupons (or point def coupons), and Edit this point can switch it per point. */
+function hasCpn(def) {
+  if (!def) return false; if (def.type === 'cts2') return true;
+  const T = TYPES[def.type]; if (!T || !T.phase.length) return false;
+  const o = (st.pts[def.id] && st.pts[def.id].ov) || {};
+  if (o.cpn === 'y') return true; if (o.cpn === 'n') return false;
+  return !!(def.coupons || ((job.options || {}).coupons && ['riser', 'cts', 'rmu'].indexOf(def.type) < 0));
+}
+function baseFields(T, def) { const o = job.options || {}; if (!o.baseline) return []; return ((T.phase && T.phase.length && o.baselinePipe !== false) ? ['base_dc', 'base_ac'] : []).concat(T.base || (hasCpn(def) ? ['gc_base', 'rc_base'] : [])); }
 function typeKeys() { return Object.keys(TYPES).filter(k => !(k === 'cts' && (job.options || {}).sheetLayout === 'cp')); }
 function addPointHtml() {
   const src = view.addFrom ? pointDef(view.addFrom) : null;
@@ -574,9 +583,10 @@ function phaseCard(def, p, k) {
   const T = TYPES[def.type], o = job.options || {}, key = PK[k];
   let fields = T.phase.filter(f => !(F[f].opt === 'off' && !o.offReadings));
   if (k === 'mit' && T.mitOnly) fields = fields.concat(T.mitOnly);
+  if (hasCpn(def) && def.type !== 'cts2') fields = fields.concat(CPN_F);
   let h = (o.scanTip ? '<div class="hint" style="margin:-4px 0 10px">To scan instead of type: tap a box, tap it again, choose Scan Text (iPhone) or the scan button on the keyboard, point at the meter, then Insert. Check the number before moving on.</div>' : '') +
     '<div class="grid">' + fields.map(f => numField(key + '.' + f, f, p[key][f], p.sg[key + '.' + f])).join('') + '</div>';
-  if (def.type === 'cts2') { const bits = [['g', 'GREEN'], ['r', 'RED']].map(([w]) => { const j = densityMA(p[key][w + 'c_iac'], w, p); return j == null ? '' : cpnName(p, w) + ' <b class="mono">' + j.toFixed(2) + ' A/m²</b>'; }).filter(Boolean); if (bits.length) h += '<div class="hint">AC current density: ' + bits.join(', ') + '</div>'; }
+  if (hasCpn(def)) { const bits = [['g', 'GREEN'], ['r', 'RED']].map(([w]) => { const j = densityMA(p[key][w + 'c_iac'], w, p); return j == null ? '' : cpnName(p, w) + ' <b class="mono">' + j.toFixed(2) + ' A/m²</b>'; }).filter(Boolean); if (bits.length) h += '<div class="hint">AC current density: ' + bits.join(', ') + '</div>'; }
   if (def.type === 'cts') { const j = density(p[key].c_iac); if (j != null) h += '<div class="hint">AC current density: <b class="mono">' + j.toFixed(2) + ' A/m²</b> (coupon ' + esc(o.couponAreaCm2 || 1) + ' cm²)</div>'; }
   h += extraRows(p, key);
   const by = p.by[key];
@@ -617,7 +627,7 @@ function pointHtml(id) {
   h += '</div></div>';
   // checks (live)
   h += '<div id="warnBox">' + warnHtml(def) + '</div>';
-  if (def.type === 'cts2') {
+  if (hasCpn(def)) {
     const c = p.cpn || {};
     h += '<div class="card"><h2>Coupons at this station</h2><div class="hint" style="margin:-4px 0 10px">Name each coupon as it is labeled (for example East and West) and its size. The GREEN boxes below are coupon 1, the RED boxes are coupon 2.</div>' +
       [['g', 'Coupon 1', 'GREEN', 10], ['r', 'Coupon 2', 'RED', 1]].map(([w, t, dn, da]) => '<div class="row2" style="margin-bottom:8px"><div class="f"><label class="lbl" for="cpn_' + w + '">' + t + ' label</label><input type="text" id="cpn_' + w + '" data-bind="cpn.' + w + '.name" value="' + esc((c[w] || {}).name) + '" placeholder="' + dn + '" autocomplete="off"></div><div class="f"><label class="lbl" for="cpa_' + w + '">Size (cm²)</label><div class="num nosign"><input type="text" inputmode="decimal" id="cpa_' + w + '" data-bind="cpn.' + w + '.area" value="' + esc((c[w] || {}).area) + '" placeholder="' + (w === 'g' ? ((job.options || {}).greenAreaCm2 || da) : ((job.options || {}).redAreaCm2 || da)) + '" autocomplete="off"></div></div></div>').join('') + '</div>';
@@ -630,7 +640,7 @@ function pointHtml(id) {
       else h += '<div class="card ' + k + '"><details data-det="ph-' + k + '"' + (isOpen('ph-' + k, false) ? ' open' : '') + '><summary>' + PH[k] + ' readings' + (phaseDone(def, p, PK[k]) ? ' (done)' : '') + '</summary>' + phaseCard(def, p, k) + '</details></div>';
     });
   }
-  const bf = baseFields(T);
+  const bf = baseFields(T, def);
   if (bf.length) h += '<div class="card"><h2>Baseline</h2><div class="hint" style="margin:-4px 0 10px">' + (bf.indexOf('base_dc') >= 0 ? 'Baseline pipe-to-soil, and each coupon disconnected (switch open) for its baseline.' : 'Coupon baseline: the coupon must have been disconnected long enough to depolarize. If you found it disconnected, read this before connecting it.') + '</div><div class="grid">' + bf.map(f => numField('x.' + f, f, p.x[f], p.sg['x.' + f])).join('') + '</div></div>';
   if ((job.options || {}).recordLeads) h += '<div class="card"><h2>Test leads</h2><div class="hint" style="margin:-4px 0 10px">Record every lead: color or tag, wire size, and what it connects to.</div>' + leadsHtml(p) + '</div>';
   if (T.legs) h += legsHtml(def, p, T.legs);
@@ -679,6 +689,7 @@ function editPointHtml(def, p) {
     '<div class="f"><label class="lbl" for="edTag">Label on the station</label><input type="text" id="edTag" data-bind="ov.tag" value="' + esc(o.tag) + '" placeholder="as written on the tag" autocomplete="off"></div></div>' +
     '<div class="row2"><div class="f"><label class="lbl" for="edMit">Mitigation ID</label><input type="text" id="edMit" data-bind="ov.mit" value="' + esc(o.mit) + '" placeholder="' + esc(raw.mit || '') + '" autocomplete="off"></div>' +
     '<div class="f"><label class="lbl" for="edNote">Note</label><input type="text" id="edNote" data-bind="ov.note" value="' + esc(o.note) + '" placeholder="' + esc(raw.note || '') + '" autocomplete="off"></div></div>' +
+    (TYPES[def.type] && TYPES[def.type].phase.length && def.type !== 'cts2' ? '<div><span class="lbl">Coupons at this station</span><div class="seg small"><button data-act="cpnset" data-v="y" aria-pressed="' + hasCpn(def) + '">Yes</button><button data-act="cpnset" data-v="n" aria-pressed="' + !hasCpn(def) + '">No</button></div><div class="hint">Yes adds coupon 1 and coupon 2 boxes to each survey and the coupon baselines.</div></div>' : '') +
     '<div class="hint">The name changes in the list when you tap Done editing.</div></div></div>';
 }
 function fieldChangesHtml(def, p) {
@@ -843,6 +854,7 @@ document.addEventListener('click', async e => {
     case 'sort': st.sort = d.v; save(); if (d.v === 'near') startWatch(); else stopWatch(); view.keepScroll = true; render(); break;
     case 'addpt-open': view.addOpen = true; view.keepScroll = true; render(); setTimeout(() => { const x = $('#apId'); if (x) x.focus(); }, 50); break;
     case 'addpt-cancel': view.addOpen = false; view.addFrom = null; view.keepScroll = true; render(); break;
+    case 'cpnset': { const p = ps(view.id); p.ov = p.ov || {}; p.ov.cpn = d.v; touch(view.id); save(); view.keepScroll = true; render(); break; }
     case 'editpt': view.edit = !view.edit; view.keepScroll = true; render(); break;
     case 'addhere': { const from = view.id; view = { name: 'job', addOpen: true, addFrom: from }; render(); setTimeout(() => { const x = $('#apId'); if (x) { x.scrollIntoView({ block: 'center' }); x.focus(); } }, 50); break; }
     case 'addpt': {
